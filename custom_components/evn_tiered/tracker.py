@@ -7,6 +7,7 @@ import csv
 from datetime import date, datetime, timedelta
 import io
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ from .calc import (
     breakdown,
     current_tier,
     next_period_start,
+    parse_price_table,
     parse_tiers,
     period_start_for,
     price_table,
@@ -81,6 +83,21 @@ def _num(value: Any) -> float:
         return float(str(value).strip().replace(" ", ""))
     except (TypeError, ValueError):
         return 0.0
+
+
+def _saved_tariff(period: dict[str, Any]) -> tuple[list[Tier], float]:
+    """Kiểm tra giá đã lưu với số tiền chốt trước khi sửa kỳ cũ."""
+    vat = float(period["vat"])
+    tiers = period.get("tiers") or parse_price_table(period["prices"])
+    if not math.isfinite(vat) or vat < 0:
+        raise ValueError("vat")
+    # Khi chốt, kWh làm tròn đến 0,001 còn thành tiền làm tròn đến đồng.
+    cost = tier_cost(period["kwh"], tiers)
+    tolerance = 0.0005 * max(price for _, price in tiers)
+    if (abs(cost - period["cost"]) > tolerance + 0.5 + 1e-6
+            or abs(cost * (1 + vat / 100) - period["cost_vat"]) > tolerance * (1 + vat / 100) + 0.5 + 1e-6):
+        raise ValueError("cost")
+    return tiers, vat
 
 
 class EvnTracker:
@@ -205,17 +222,22 @@ class EvnTracker:
             {"entry_id": self.entry.entry_id, "date": self.day.isoformat(), **record},
         )
 
-    def _day_record(self, kwh: float, cum: float, note: str = "") -> dict[str, Any]:
+    def _day_record(
+        self, kwh: float, cum: float, note: str = "", *,
+        tiers: list[Tier] | None = None, vat: float | None = None,
+    ) -> dict[str, Any]:
+        tiers = self.tiers if tiers is None else tiers
+        vat = self.vat_percent if vat is None else vat
         before = max(cum - kwh, 0.0)
-        cum_cost = tier_cost(cum, self.tiers)
+        cum_cost = tier_cost(cum, tiers)
         return {
             "kwh": round(kwh, 3),
             "cum": round(cum, 3),
-            "cost": round_half_up(cum_cost) - round_half_up(tier_cost(before, self.tiers)),
+            "cost": round_half_up(cum_cost) - round_half_up(tier_cost(before, tiers)),
             "cum_cost": round_half_up(cum_cost),
-            "cum_cost_vat": round_half_up(self._with_vat(cum_cost)),
-            "tier": current_tier(cum, self.tiers)[0] if cum > 0 else 1,
-            "vat": self.vat_percent,
+            "cum_cost_vat": self._money_vat(cum_cost, vat),
+            "tier": current_tier(cum, tiers)[0] if cum > 0 else 1,
+            "vat": vat,
             "note": note,
         }
 
@@ -246,6 +268,7 @@ class EvnTracker:
             "vat": self.vat_percent,
             "days": (end - start).days,
             "prices": price_table(self.tiers),
+            "tiers": self.tiers,  # Giữ cả đơn giá lẻ, không làm tròn như chuỗi CSV.
         }
 
     @callback
@@ -320,6 +343,86 @@ class EvnTracker:
     def set_switch(self, key: str, value: bool) -> None:
         self.switches[key] = value
         self._changed()
+
+    @callback
+    def set_day_energy(self, day: date, kwh: float, preview: bool = False) -> dict[str, Any]:
+        """Thay số kWh một ngày, chỉ tính lại phần bị ảnh hưởng trong cùng kỳ."""
+        iso = day.isoformat()
+
+        def invalid(key: str) -> ServiceValidationError:
+            return ServiceValidationError(
+                translation_domain=DOMAIN, translation_key=key,
+                translation_placeholders={"date": iso},
+            )
+
+        if not math.isfinite(kwh) or kwh < 0:
+            raise invalid("invalid_day_energy")
+        if day > self.day:
+            raise invalid("future_day")
+
+        # Dùng khoảng [start, end) đã lưu, kể cả khi ngày chốt đã đổi.
+        matches = [p for p in self.periods if p["start"] <= iso < p["end"]]
+        if len(matches) > 1 or (not matches and day < self.period_start):
+            raise invalid("day_period_unknown")
+        period = matches[0] if matches else None
+        if period is None:
+            start, end = self.period_start.isoformat(), self.day.isoformat()
+            tiers, vat, old_total = self.tiers, self.vat_percent, self.period_kwh
+        else:
+            start, end = period["start"], period["end"]
+            old_total = period["kwh"]
+            try:
+                tiers, vat = _saved_tariff(period)
+            except (KeyError, ValueError, TypeError, OverflowError) as err:
+                raise invalid("day_tariff_unknown") from err
+
+        today = day == self.day
+        row = self.days.get(iso)
+        old = self.day_kwh if today else (row["kwh"] if row else 0.0)
+        kwh = round(kwh, 3)
+        # Cộng chênh lệch vào lũy kế để giữ các lần chỉnh riêng tổng kỳ.
+        delta = kwh - old if today else round(kwh - old, 3)
+        total = round(old_total + delta, 9 if period is None else 3)
+        if total < -0.001 or (not today and period is None and total < self.day_kwh - 0.001):
+            raise invalid("day_total_conflict")
+        total = max(0.0 if period is not None else (kwh if today else self.day_kwh), total)
+        amount = tier_cost(total, tiers)
+        if not math.isfinite(amount * (1 + vat / 100)):
+            raise invalid("invalid_day_energy")
+        new_tier = current_tier(total, tiers)[0]
+        cost_vat = self._money_vat(amount, vat)
+        updates = {}
+        if not today:
+            # Chuẩn bị toàn bộ thay đổi trước khi ghi. Ngày thiếu có thể nhập bù.
+            if row is None:
+                previous = max((key for key in self.days if start <= key < iso), default=None)
+                before = self.days[previous]["cum"] if previous else 0.0
+                updates[iso] = self._day_record(kwh, round(before + kwh, 3), tiers=tiers, vat=vat)
+            for key, record in self.days.items():
+                if not iso <= key < end:
+                    continue
+                value = kwh if key == iso else record["kwh"]
+                cum = round(record["cum"] + delta, 3)
+                if cum < value - 0.001:
+                    raise invalid("day_total_conflict")
+                updates[key] = self._day_record(
+                    value, max(cum, value), record.get("note", ""), tiers=tiers, vat=vat,
+                )
+
+        if not preview and (delta or (not today and row is None)):
+            self.days.update(updates)
+            if period is None:
+                if today:
+                    self.day_kwh = kwh
+                self.period_kwh = total
+                self._last_tier = new_tier
+            else:
+                period.update(kwh=total, cost=round_half_up(amount), cost_vat=cost_vat, tier=new_tier)
+            self._changed()
+        return {
+            "ngay": iso, "kwh_cu": round(old, 3), "kwh_moi": kwh, "xem_truoc": preview,
+            "ky_bat_dau": start, "ky_kwh": round(total, 3), "ky_tien": cost_vat, "bac": new_tier,
+        }
 
     @callback
     def set_period_energy(self, kwh: float) -> None:

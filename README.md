@@ -117,11 +117,33 @@ Biểu đồ theo ngày, tháng, năm: dùng card `statistics-graph`, chọn `st
 | Dịch vụ | Dùng để |
 |---|---|
 | `evn_tiered.set_period_energy` | Đặt số kWh đã dùng trong kỳ, ví dụ cho khớp với công tơ EVN |
+| `evn_tiered.set_day_energy` | (từ 1.3.0) Sửa điện năng một ngày, tính lại lũy kế và tiền điện trong kỳ, có chế độ xem trước |
 | `evn_tiered.reset_period` | Chốt kỳ ngay và đếm lại từ 0 |
 | `evn_tiered.import_legacy_csv` | Nhập CSV Energy Monitor cũ (mặc định đọc từ `/config/energy_monitor/history`). Thư mục phải nằm trong `allowlist_external_dirs` hoặc thư mục media, xem mục bên dưới |
 | `evn_tiered.export_csv` | Tạo link tải CSV; tham số `telegram: true` để gửi file qua Telegram |
 | `evn_tiered.send_report` | Gửi ngay một loại báo cáo: `daily`, `period` hoặc `year` |
 | `evn_tiered.get_history` | (từ 1.2.0) Trả số liệu cho automation / script: tóm tắt, từng ngày của một kỳ hoặc từng kỳ của một năm |
+
+### Hiệu chỉnh điện năng theo ngày (`set_day_energy`)
+
+Trong **Tools → Actions**, chọn **EVN Tiered Electricity Cost → Set day energy** (Hiệu chỉnh điện năng theo ngày). Chọn một sensor của đúng tài khoản điện, chẳng hạn `sensor.dien_nha_period_cost`. Chọn ngày và nhập **tổng kWh đúng của ngày đó** với tối đa 3 chữ số thập phân. Nếu sửa hôm nay, nhập số đã dùng từ 0 giờ đến hiện tại. Công tơ nguồn vẫn tiếp tục đếm từ chỉ số gần nhất.
+
+Bật **Chỉ xem trước** để xem kết quả. Tắt tùy chọn này rồi chạy lại để lưu. Ví dụ YAML trong Actions cho một ngày có mức tiêu thụ 9,14 kWh
+
+```yaml
+action: evn_tiered.set_day_energy
+target:
+  entity_id: sensor.dien_nha_period_cost
+data:
+  date: "2026-12-11"
+  energy: 9.14
+  preview: true
+```
+
+- `preview` mặc định là `false` (lưu). Phản hồi theo từng entity gồm `ngay`, `kwh_cu`, `kwh_moi`, `ky_bat_dau`, `ky_kwh`, `ky_tien` (có VAT), `bac` và `xem_truoc`. Trong script có thể dùng `response_variable` như với `get_history`.
+- Mỗi lần sửa một ngày. Dịch vụ áp dụng chênh lệch vào tổng kỳ và lũy kế từ ngày đó, giữ kWh các ngày khác và ghi chú cũ. Ngày thiếu bản ghi được coi là 0 kWh khi nhập bù. Nếu kỳ đã bao gồm phần điện của ngày thiếu, hãy kiểm tra tổng khi xem trước để tránh cộng trùng.
+- Kỳ đang chạy dùng giá và VAT hiện tại. Kỳ đã chốt dùng giá và VAT lúc chốt. Dịch vụ từ chối ngày tương lai, kỳ không xác định, giá cũ không thể xác minh hoặc lũy kế mâu thuẫn. Nên sao lưu trước khi sửa lịch sử.
+- Kiểm tra bằng `evn_tiered.get_history` với `kind: days` hoặc xuất lại CSV. Dịch vụ chỉ sửa dữ liệu của EVN Tiered. Thống kê dài hạn đã ghi trong Home Assistant và lịch sử sensor nguồn vẫn giữ nguyên.
 
 ### Lấy số liệu trong automation (`get_history`)
 

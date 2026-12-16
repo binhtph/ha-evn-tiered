@@ -27,7 +27,7 @@ from custom_components.evn_tiered.calc import (
     price_table,
     tier_cost,
 )
-from custom_components.evn_tiered.const import DEFAULT_TIERS, DOMAIN
+from custom_components.evn_tiered.const import DEFAULT_TIERS, DOMAIN, VERSION
 
 TIERS = DEFAULT_TIERS
 SRC = "sensor.plug_energy"
@@ -326,10 +326,13 @@ async def test_import_legacy_error_messages_translated(hass):
     base = _P(__file__).parent.parent / "custom_components" / "evn_tiered" / "translations"
     en = json.loads((base / "en.json").read_text(encoding="utf-8"))["exceptions"]
     vi = json.loads((base / "vi.json").read_text(encoding="utf-8"))["exceptions"]
-    assert set(en) == set(vi) == {"folder_not_allowed", "folder_not_found"}
-    for key in en:
+    assert set(en) == set(vi)
+    for key in ("folder_not_allowed", "folder_not_found"):
         assert "{folder}" in en[key]["message"]
         assert "{folder}" in vi[key]["message"]
+    for key in ("future_day", "day_period_unknown", "day_tariff_unknown",
+                "invalid_day_energy", "day_total_conflict"):
+        assert "{date}" in en[key]["message"] and "{date}" in vi[key]["message"]
 
 
 async def test_export_csv_web(hass, tz, freezer, hass_client_no_auth):
@@ -395,7 +398,7 @@ async def test_get_history(hass, tz, freezer, tmp_path):
     # phiên bản hiện trên thiết bị (automation dùng để biết có dịch vụ này)
     from homeassistant.helpers import device_registry as dr
     dev = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entry.entry_id)})
-    assert dev.sw_version == "1.2.0"
+    assert dev.sw_version == VERSION
 
     s = await _history(hass)
     assert s["tieu_de"] == "Nhà" and s["vat_phan_tram"] == 8
@@ -466,3 +469,99 @@ async def test_get_history_billing_day(hass, tz, freezer):
     assert [r["ngay"] for r in s["ngay"]] == ["2026-11-03"] and s["so_ngay_thieu"] == 1
     s2 = await _history(hass, kind="days", year=2026, month=11)
     assert s2["ky_chon"] == s["ky_chon"]
+
+
+async def _correct(hass, day, kwh, preview=False):
+    response = await hass.services.async_call(
+        DOMAIN, "set_day_energy", {"date": day, "energy": kwh, "preview": preview},
+        target={"entity_id": "sensor.nha_period_cost"}, blocking=True, return_response=True,
+    )
+    return response["sensor.nha_period_cost"]
+
+
+async def test_set_day_energy_spikes(hass, tz, freezer):
+    freezer.move_to("2026-12-10 10:00:00+07:00")
+    _set(hass, SRC, 1)
+    entry = await _create(hass)
+    reading = 1
+    for day, used in enumerate([72.39, 4088.16, 4100.76, 9.04, 7.40, 7.41, 3.79], 10):
+        if day > 10:
+            await _midnight(hass, freezer, f"2026-12-{day} 00:00:02+07:00")
+        reading = round(reading + used, 2)
+        _set(hass, SRC, reading)
+        await hass.async_block_till_done()
+    before = await _history(hass, kind="days")
+    assert before["ky"]["kwh"] == 8288.95
+    result = await _correct(hass, "2026-12-11", 9.14, preview=True)
+    assert result["xem_truoc"] and result["kwh_cu"] == 4088.16
+    assert await _history(hass, kind="days") == before
+    await _correct(hass, "2026-12-11", 9.14)
+    result = await _correct(hass, "2026-12-12", 9.15)
+    assert result["ky_kwh"] == 118.32 and result["ky_tien"] == 250597
+    await _correct(hass, "2026-12-12", 9.15)
+    after = await _history(hass, kind="days")
+    assert [r["bac"] for r in after["ngay"]] == [1, 1, 1, 1, 2, 2, 2]
+    assert after["ngay"][3]["luy_ke_kwh"] == 99.72
+    assert after["hom_nay"]["kwh"] == 3.79
+    assert _f(hass, "sensor.nha_period_energy") == pytest.approx(118.32)
+    assert _f(hass, "sensor.nha_year_energy") == pytest.approx(118.32)
+    assert "14/12/2026,7.40,107.12" in entry.runtime_data.tracker.csv_daily(2026)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await _history(hass, kind="days") == after
+    _set(hass, SRC, reading + 1)
+    await hass.async_block_till_done()
+    assert _f(hass, "sensor.nha_period_energy") == pytest.approx(119.32)
+
+
+async def test_set_day_energy_closed_period(hass, tz, freezer):
+    freezer.move_to("2026-11-30 10:00:00+07:00")
+    _set(hass, SRC, 1)
+    entry = await _create(hass, billing_day=2)
+    _set(hass, SRC, 151)
+    await hass.async_block_till_done()
+    await _midnight(hass, freezer, "2026-12-01 00:00:02+07:00")
+    _set(hass, SRC, 161)
+    await hass.async_block_till_done()
+    await _midnight(hass, freezer, "2026-12-02 00:00:02+07:00")
+    await _options(hass, entry, "prices", {"vat_percent": 10, "tier_1_price": 2000})
+    await _correct(hass, "2026-12-02", 4)
+    tracker = entry.runtime_data.tracker
+    await _correct(hass, "2026-11-30", 20)
+    assert tracker.last_period["kwh"] == 30
+    tracker.last_period.pop("tiers")  # định dạng cũ v1.2
+    await _correct(hass, "2026-11-30", 0)
+    assert tracker.last_period["kwh"] == 10
+    assert _f(hass, "sensor.nha_last_period_cost") == round(10 * 1901 * 1.08)
+    assert _f(hass, "sensor.nha_period_cost") == pytest.approx(4 * 2000 * 1.1)
+    assert _f(hass, "sensor.nha_year_energy") == pytest.approx(14)
+    assert tracker.days["2026-12-01"]["cum"] == 10
+    assert tracker.days["2026-12-01"]["vat"] == 8
+    tracker.last_period["prices"] = ""
+    with pytest.raises(ServiceValidationError) as err:
+        await _correct(hass, "2026-11-30", 25)
+    assert err.value.translation_key == "day_tariff_unknown"
+    assert tracker.last_period["kwh"] == 10
+
+
+async def test_set_day_energy_today_and_missing(hass, tz, freezer):
+    freezer.move_to("2026-12-03 10:00:00+07:00")
+    _set(hass, SRC, 50)
+    entry = await _create(hass)
+    tracker = entry.runtime_data.tracker
+    await _correct(hass, "2026-12-03", 5)
+    await _correct(hass, "2026-12-02", 10)
+    assert _f(hass, "sensor.nha_energy_yesterday") == 10
+    assert tracker.period_kwh == 15 and tracker.day_kwh == 5
+    assert tracker.readings[SRC] == 50
+    _set(hass, SRC, 51)
+    await hass.async_block_till_done()
+    assert tracker.period_kwh == 16 and tracker.day_kwh == 6
+    for day, key in (("2026-12-04", "future_day"), ("2026-11-30", "day_period_unknown")):
+        with pytest.raises(ServiceValidationError) as err:
+            await _correct(hass, day, 0)
+        assert err.value.translation_key == key
+    for invalid in (-1, float("inf"), float("nan")):
+        with pytest.raises(ServiceValidationError):
+            tracker.set_day_energy(tracker.day, invalid)
+    assert tracker.period_kwh == 16 and tracker.day_kwh == 6

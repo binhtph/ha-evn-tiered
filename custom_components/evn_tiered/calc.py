@@ -132,3 +132,28 @@ def price_table(tiers: list[Tier]) -> str:
             parts.append(f"{(lower + 1) if lower else 0:g}-{limit:g}:{p}")
             lower = limit
     return " ".join(parts)
+
+
+def parse_price_table(table: str) -> list[Tier]:
+    """Đọc lại bảng giá dạng chữ của các kỳ chốt trước v1.3."""
+    tiers: list[Tier] = []
+    lower = 0.0
+    for part in table.split():
+        band, amount = part.split(":")
+        price = float(amount)
+        if not math.isfinite(price) or price < 0:
+            raise ValueError("price")
+        if band.startswith(">") or band == "0+":
+            tiers.append((None, price))
+        else:
+            _, _, upper = band.partition("-")
+            limit = float(upper)
+            if not math.isfinite(limit) or limit <= lower:
+                raise ValueError("limit")
+            tiers.append((limit, price))
+            lower = limit
+    if not tiers or tiers[-1][0] is not None or any(t[0] is None for t in tiers[:-1]):
+        raise ValueError("tiers")
+    if price_table(tiers) != table:
+        raise ValueError("table")
+    return tiers

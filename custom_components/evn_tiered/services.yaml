@@ -1,3 +1,27 @@
+set_day_energy:
+  target:
+    entity:
+      integration: evn_tiered
+      domain: sensor
+  fields:
+    date:
+      required: true
+      example: "2026-12-11"
+      selector:
+        date:
+    energy:
+      required: true
+      example: 9.14
+      selector:
+        number:
+          min: 0
+          step: 0.001
+          mode: box
+          unit_of_measurement: kWh
+    preview:
+      default: false
+      selector:
+        boolean:
 set_period_energy:
   target:
     entity:

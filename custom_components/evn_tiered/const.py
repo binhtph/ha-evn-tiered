@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "evn_tiered"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # --- nguồn & kỳ
 CONF_SOURCES = "energy_sensors"
@@ -88,6 +88,7 @@ STORAGE_VERSION = 1
 SAVE_DELAY = 30  # giây
 
 SERVICE_SET_PERIOD_ENERGY = "set_period_energy"
+SERVICE_SET_DAY_ENERGY = "set_day_energy"
 SERVICE_RESET_PERIOD = "reset_period"
 SERVICE_IMPORT_LEGACY = "import_legacy_csv"
 SERVICE_EXPORT_CSV = "export_csv"

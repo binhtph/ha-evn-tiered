@@ -205,6 +205,24 @@
     }
   },
   "services": {
+    "set_day_energy": {
+      "name": "Hiệu chỉnh điện năng theo ngày",
+      "description": "Thay số kWh của một ngày và tính lại tiền điện trong kỳ đó.",
+      "fields": {
+        "date": {
+          "name": "Ngày",
+          "description": "Chọn hôm nay hoặc một ngày thuộc kỳ đã lưu."
+        },
+        "energy": {
+          "name": "Điện năng trong ngày",
+          "description": "Tổng kWh đúng của ngày này, tính đến hiện tại nếu chọn hôm nay."
+        },
+        "preview": {
+          "name": "Chỉ xem trước",
+          "description": "Bật để kiểm tra kết quả mà không lưu. Tắt để áp dụng."
+        }
+      }
+    },
     "set_period_energy": {
       "name": "Đặt điện năng kỳ hiện tại",
       "description": "Hiệu chỉnh số kWh đã dùng trong kỳ.",
@@ -277,6 +295,21 @@
     }
   },
   "exceptions": {
+    "invalid_day_energy": {
+      "message": "Điện năng ngày {date} phải là số hữu hạn từ 0 kWh trở lên."
+    },
+    "future_day": {
+      "message": "Chưa thể hiệu chỉnh ngày {date} trong tương lai."
+    },
+    "day_period_unknown": {
+      "message": "Không xác định được một kỳ duy nhất cho ngày {date}. Kiểm tra ngày chốt kỳ và lịch sử."
+    },
+    "day_tariff_unknown": {
+      "message": "Không thể xác minh bảng giá và VAT đã lưu cho ngày {date}. Dữ liệu được giữ nguyên."
+    },
+    "day_total_conflict": {
+      "message": "Lũy kế không khớp khi sửa ngày {date}. Kiểm tra các lần đặt lại tổng kỳ."
+    },
     "folder_not_allowed": {
       "message": "Home Assistant không được phép đọc thư mục {folder}. Thêm thư mục này vào allowlist_external_dirs trong configuration.yaml, hoặc chép các file CSV vào thư mục media (ví dụ /media/energy_monitor)."
     },

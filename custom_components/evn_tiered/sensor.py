@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date as Date, datetime
 from typing import Any
 
 import voluptuous as vol
@@ -33,6 +33,7 @@ from .const import (
     SERVICE_IMPORT_LEGACY,
     SERVICE_RESET_PERIOD,
     SERVICE_SEND_REPORT,
+    SERVICE_SET_DAY_ENERGY,
     SERVICE_SET_PERIOD_ENERGY,
 )
 from .entity import EvnEntity
@@ -196,6 +197,16 @@ async def async_setup_entry(
 
     platform = entity_platform.async_get_current_platform()
     platform.async_register_entity_service(
+        SERVICE_SET_DAY_ENERGY,
+        {
+            vol.Required("date"): cv.date,
+            vol.Required(ATTR_ENERGY): vol.All(vol.Coerce(float), vol.Range(min=0)),
+            vol.Optional("preview", default=False): cv.boolean,
+        },
+        "async_set_day_energy",
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    platform.async_register_entity_service(
         SERVICE_SET_PERIOD_ENERGY,
         {vol.Required(ATTR_ENERGY): vol.All(vol.Coerce(float), vol.Range(min=0))},
         "async_set_period_energy",
@@ -262,6 +273,9 @@ class EvnSensor(EvnEntity, SensorEntity):
         return fn(self.tracker) if fn else None
 
     # ---- dịch vụ (gọi trên bất kỳ sensor nào của integration)
+    async def async_set_day_energy(self, date: Date, energy: float, preview: bool = False) -> ServiceResponse:
+        return self.tracker.set_day_energy(date, energy, preview)
+
     async def async_set_period_energy(self, energy: float) -> None:
         self.tracker.set_period_energy(energy)
 

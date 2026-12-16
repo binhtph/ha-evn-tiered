@@ -205,6 +205,24 @@
     }
   },
   "services": {
+    "set_day_energy": {
+      "name": "Set day energy",
+      "description": "Replace one day’s consumption and recalculate the bill for that period.",
+      "fields": {
+        "date": {
+          "name": "Date",
+          "description": "Choose today or a day in a recorded billing period."
+        },
+        "energy": {
+          "name": "Daily energy",
+          "description": "Correct daily consumption in kWh, up to now for today."
+        },
+        "preview": {
+          "name": "Preview only",
+          "description": "Show the result without saving. Turn off to apply."
+        }
+      }
+    },
     "set_period_energy": {
       "name": "Set period energy",
       "description": "Correct kWh used this period.",
@@ -277,6 +295,21 @@
     }
   },
   "exceptions": {
+    "invalid_day_energy": {
+      "message": "Energy for {date} must be a finite, non-negative number of kWh."
+    },
+    "future_day": {
+      "message": "Cannot correct future date {date}."
+    },
+    "day_period_unknown": {
+      "message": "No unique billing period was found for {date}. Check the billing day and history."
+    },
+    "day_tariff_unknown": {
+      "message": "Cannot verify the stored tariff and VAT for {date}. No data was changed."
+    },
+    "day_total_conflict": {
+      "message": "Inconsistent cumulative energy for {date}. Check earlier period adjustments."
+    },
     "folder_not_allowed": {
       "message": "Home Assistant is not allowed to read the folder {folder}. Add it to allowlist_external_dirs in configuration.yaml, or copy the CSV files into a media folder (for example /media/energy_monitor)."
     },
