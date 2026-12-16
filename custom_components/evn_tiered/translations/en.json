@@ -220,6 +220,10 @@
         "preview": {
           "name": "Preview only",
           "description": "Show the result without saving. Turn off to apply."
+        },
+        "note": {
+          "name": "Reason for correction",
+          "description": "Optional. The daily CSV records the previous and new kWh automatically."
         }
       }
     },
@@ -230,6 +234,10 @@
         "energy": {
           "name": "Energy",
           "description": "kWh since period start."
+        },
+        "note": {
+          "name": "Reason for correction",
+          "description": "Optional. Today's CSV row records the previous and new period totals."
         }
       }
     },

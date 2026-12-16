@@ -85,6 +85,22 @@ def _num(value: Any) -> float:
         return 0.0
 
 
+def _join_notes(*parts: str) -> str:
+    """Nối các ghi chú trong cùng một ô CSV."""
+    return " | ".join(part for part in parts if part)
+
+
+def _correction_note(scope: str, old: float, new: float, reason: str) -> str:
+    """Ghi lại thời điểm và hai giá trị, kể cả khi không có lý do."""
+    def number(value: float) -> str:
+        return f"{value:.3f}".rstrip("0").rstrip(".").replace(".", ",")
+
+    stamp = dt_util.now().strftime("%d/%m/%Y %H:%M")
+    change = f"Hiệu chỉnh {scope} · {number(old)} → {number(new)} kWh · {stamp}"
+    reason = " ".join(reason.split())
+    return f"{change} ({reason})" if reason else change
+
+
 def _saved_tariff(period: dict[str, Any]) -> tuple[list[Tier], float]:
     """Kiểm tra giá đã lưu với số tiền chốt trước khi sửa kỳ cũ."""
     vat = float(period["vat"])
@@ -123,6 +139,7 @@ class EvnTracker:
         self.period_kwh = 0.0
         self.day: date = today
         self.day_kwh = 0.0
+        self.day_note = ""
         self.readings: dict[str, float] = {}
         # Lịch sử: ngày đã chốt (iso -> bản ghi) và kỳ đã chốt (theo thứ tự thời gian).
         self.days: dict[str, dict[str, Any]] = {}
@@ -140,6 +157,7 @@ class EvnTracker:
         if "day" in data:
             self.day = date.fromisoformat(data["day"])
             self.day_kwh = float(data.get("day_kwh", 0.0))
+            self.day_note = data.get("day_note", "")
         self.readings = {
             eid: float(v) for eid, v in data.get("readings", {}).items() if eid in self.sources
         }
@@ -212,15 +230,20 @@ class EvnTracker:
         if today != self.day:
             self.day = today
             self.day_kwh = 0.0
+            self.day_note = ""
 
     @callback
     def _close_day(self, note: str = "") -> None:
-        record = self._day_record(self.day_kwh, self.period_kwh, note)
+        record = self._day_record(self.day_kwh, self.period_kwh, _join_notes(self.day_note, note))
         self.days[self.day.isoformat()] = record
         self.hass.bus.async_fire(
             EVENT_DAY_CLOSED,
             {"entry_id": self.entry.entry_id, "date": self.day.isoformat(), **record},
         )
+
+    def _today_record(self) -> dict[str, Any]:
+        note = _join_notes("Đang đếm (hôm nay)", self.day_note)
+        return self._day_record(self.day_kwh, self.period_kwh, note)
 
     def _day_record(
         self, kwh: float, cum: float, note: str = "", *,
@@ -331,6 +354,7 @@ class EvnTracker:
             "period_kwh": self.period_kwh,
             "day": self.day.isoformat(),
             "day_kwh": self.day_kwh,
+            "day_note": self.day_note,
             "readings": self.readings,
             "days": self.days,
             "periods": self.periods,
@@ -345,7 +369,9 @@ class EvnTracker:
         self._changed()
 
     @callback
-    def set_day_energy(self, day: date, kwh: float, preview: bool = False) -> dict[str, Any]:
+    def set_day_energy(
+        self, day: date, kwh: float, preview: bool = False, note: str = "",
+    ) -> dict[str, Any]:
         """Thay số kWh một ngày, chỉ tính lại phần bị ảnh hưởng trong cùng kỳ."""
         iso = day.isoformat()
 
@@ -409,7 +435,16 @@ class EvnTracker:
                     value, max(cum, value), record.get("note", ""), tiers=tiers, vat=vat,
                 )
 
-        if not preview and (delta or (not today and row is None)):
+        # Chỉ ghi chú cho ngày được sửa, không đánh dấu các ngày tính lại lũy kế.
+        changed = bool(delta) or (not today and row is None)
+        day_note = self.day_note if today else updates[iso]["note"]
+        if changed:
+            day_note = _join_notes(day_note, _correction_note("ngày", old, kwh, note))
+        if not preview and changed:
+            if today:
+                self.day_note = day_note
+            else:
+                updates[iso]["note"] = day_note
             self.days.update(updates)
             if period is None:
                 if today:
@@ -421,13 +456,19 @@ class EvnTracker:
             self._changed()
         return {
             "ngay": iso, "kwh_cu": round(old, 3), "kwh_moi": kwh, "xem_truoc": preview,
+            "ghi_chu": day_note,
             "ky_bat_dau": start, "ky_kwh": round(total, 3), "ky_tien": cost_vat, "bac": new_tier,
         }
 
     @callback
-    def set_period_energy(self, kwh: float) -> None:
+    def set_period_energy(self, kwh: float, note: str = "") -> None:
         """Hiệu chỉnh sản lượng kỳ hiện tại (vd. theo chỉ số công tơ EVN)."""
-        self.period_kwh = max(kwh, 0.0)
+        kwh = max(kwh, 0.0)
+        if kwh != self.period_kwh:
+            self.day_note = _join_notes(
+                self.day_note, _correction_note("tổng kỳ", self.period_kwh, kwh, note),
+            )
+        self.period_kwh = kwh
         self.day_kwh = min(self.day_kwh, self.period_kwh)
         self._last_tier = self.current_tier
         self._changed()
@@ -628,8 +669,8 @@ class EvnTracker:
             w.writerow([d.strftime("%d/%m/%Y"), f"{r['kwh']:.2f}", f"{r['cum']:.2f}", r["cost"],
                         r["cum_cost"], r["cum_cost_vat"], r["tier"], f"{r['vat']:g}",
                         r.get("note", "")])
-        if self.day.year == year and self.day_kwh > 0:
-            r = self._day_record(self.day_kwh, self.period_kwh, "Đang đếm (hôm nay)")
+        if self.day.year == year and (self.day_kwh > 0 or self.day_note):
+            r = self._today_record()
             w.writerow([self.day.strftime("%d/%m/%Y"), f"{r['kwh']:.2f}", f"{r['cum']:.2f}",
                         r["cost"], r["cum_cost"], r["cum_cost_vat"], r["tier"],
                         f"{r['vat']:g}", r["note"]])
@@ -701,7 +742,7 @@ class EvnTracker:
         while d <= last:
             iso = d.isoformat()
             if d == self.day and start == self.period_start:
-                r = self._day_record(self.day_kwh, self.period_kwh, "Đang đếm (hôm nay)")
+                r = self._today_record()
             else:
                 r = self.days.get(iso)
             if r is not None:

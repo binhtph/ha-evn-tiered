@@ -22,6 +22,10 @@ set_day_energy:
       default: false
       selector:
         boolean:
+    note:
+      example: "Ước tính do sensor mất kết nối"
+      selector:
+        text:
 set_period_energy:
   target:
     entity:
@@ -37,6 +41,10 @@ set_period_energy:
           step: any
           mode: box
           unit_of_measurement: kWh
+    note:
+      example: "Đối chiếu công tơ EVN"
+      selector:
+        text:
 reset_period:
   target:
     entity:

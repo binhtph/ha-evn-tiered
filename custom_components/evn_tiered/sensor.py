@@ -202,13 +202,17 @@ async def async_setup_entry(
             vol.Required("date"): cv.date,
             vol.Required(ATTR_ENERGY): vol.All(vol.Coerce(float), vol.Range(min=0)),
             vol.Optional("preview", default=False): cv.boolean,
+            vol.Optional("note", default=""): cv.string,
         },
         "async_set_day_energy",
         supports_response=SupportsResponse.OPTIONAL,
     )
     platform.async_register_entity_service(
         SERVICE_SET_PERIOD_ENERGY,
-        {vol.Required(ATTR_ENERGY): vol.All(vol.Coerce(float), vol.Range(min=0))},
+        {
+            vol.Required(ATTR_ENERGY): vol.All(vol.Coerce(float), vol.Range(min=0)),
+            vol.Optional("note", default=""): cv.string,
+        },
         "async_set_period_energy",
     )
     platform.async_register_entity_service(SERVICE_RESET_PERIOD, None, "async_reset_period")
@@ -273,11 +277,13 @@ class EvnSensor(EvnEntity, SensorEntity):
         return fn(self.tracker) if fn else None
 
     # ---- dịch vụ (gọi trên bất kỳ sensor nào của integration)
-    async def async_set_day_energy(self, date: Date, energy: float, preview: bool = False) -> ServiceResponse:
-        return self.tracker.set_day_energy(date, energy, preview)
+    async def async_set_day_energy(
+        self, date: Date, energy: float, preview: bool = False, note: str = "",
+    ) -> ServiceResponse:
+        return self.tracker.set_day_energy(date, energy, preview, note)
 
-    async def async_set_period_energy(self, energy: float) -> None:
-        self.tracker.set_period_energy(energy)
+    async def async_set_period_energy(self, energy: float, note: str = "") -> None:
+        self.tracker.set_period_energy(energy, note)
 
     async def async_reset_period(self) -> None:
         self.tracker.reset_period()

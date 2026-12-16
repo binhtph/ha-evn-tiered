@@ -220,6 +220,10 @@
         "preview": {
           "name": "Chỉ xem trước",
           "description": "Bật để kiểm tra kết quả mà không lưu. Tắt để áp dụng."
+        },
+        "note": {
+          "name": "Lý do hiệu chỉnh",
+          "description": "Tùy chọn. CSV tự ghi số kWh trước và sau khi sửa vào ngày được chọn."
         }
       }
     },
@@ -230,6 +234,10 @@
         "energy": {
           "name": "Điện năng",
           "description": "kWh từ đầu kỳ."
+        },
+        "note": {
+          "name": "Lý do hiệu chỉnh",
+          "description": "Tùy chọn. CSV ghi tổng kỳ trước và sau khi sửa vào dòng hôm nay."
         }
       }
     },

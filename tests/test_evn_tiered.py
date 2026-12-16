@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 from datetime import date
 from http import HTTPStatus
 from unittest.mock import patch
@@ -471,9 +472,9 @@ async def test_get_history_billing_day(hass, tz, freezer):
     assert s2["ky_chon"] == s["ky_chon"]
 
 
-async def _correct(hass, day, kwh, preview=False):
+async def _correct(hass, day, kwh, preview=False, **extra):
     response = await hass.services.async_call(
-        DOMAIN, "set_day_energy", {"date": day, "energy": kwh, "preview": preview},
+        DOMAIN, "set_day_energy", {"date": day, "energy": kwh, "preview": preview, **extra},
         target={"entity_id": "sensor.nha_period_cost"}, blocking=True, return_response=True,
     )
     return response["sensor.nha_period_cost"]
@@ -502,6 +503,9 @@ async def test_set_day_energy_spikes(hass, tz, freezer):
     after = await _history(hass, kind="days")
     assert [r["bac"] for r in after["ngay"]] == [1, 1, 1, 1, 2, 2, 2]
     assert after["ngay"][3]["luy_ke_kwh"] == 99.72
+    assert "4088,16 → 9,14 kWh" in after["ngay"][1]["ghi_chu"]
+    assert after["ngay"][2]["ghi_chu"].count("Hiệu chỉnh ngày") == 1
+    assert after["ngay"][3]["ghi_chu"] == ""
     assert after["hom_nay"]["kwh"] == 3.79
     assert _f(hass, "sensor.nha_period_energy") == pytest.approx(118.32)
     assert _f(hass, "sensor.nha_year_energy") == pytest.approx(118.32)
@@ -537,6 +541,8 @@ async def test_set_day_energy_closed_period(hass, tz, freezer):
     assert _f(hass, "sensor.nha_year_energy") == pytest.approx(14)
     assert tracker.days["2026-12-01"]["cum"] == 10
     assert tracker.days["2026-12-01"]["vat"] == 8
+    assert tracker.days["2026-11-30"]["note"].count("Hiệu chỉnh ngày") == 2
+    assert tracker.days["2026-12-01"]["note"] == ""
     tracker.last_period["prices"] = ""
     with pytest.raises(ServiceValidationError) as err:
         await _correct(hass, "2026-11-30", 25)
@@ -565,3 +571,48 @@ async def test_set_day_energy_today_and_missing(hass, tz, freezer):
         with pytest.raises(ServiceValidationError):
             tracker.set_day_energy(tracker.day, invalid)
     assert tracker.period_kwh == 16 and tracker.day_kwh == 6
+
+
+async def test_correction_notes(hass, tz, freezer):
+    """Ghi chú nằm đúng dòng CSV, giữ qua reload và khi sang ngày mới."""
+    freezer.move_to("2026-12-16 14:30:00+07:00")
+    _set(hass, SRC, 1)
+    entry = await _create(hass)
+    _set(hass, SRC, 51)
+    await hass.async_block_till_done()
+    today = "2026-12-16"
+    reason = 'Đối chiếu EVN, "công tơ chính"'
+
+    def daily():
+        text = entry.runtime_data.tracker.csv_daily(2026).lstrip("\ufeff")
+        return list(csv.DictReader(text.splitlines()))
+
+    result = await _correct(hass, today, 0, preview=True, note=reason)
+    assert reason in result["ghi_chu"]
+    assert daily()[0]["Ghi_chu"] == "Đang đếm (hôm nay)"
+    await _correct(hass, today, 0, note=reason)
+    await _correct(hass, today, 0, note=reason)
+    note = daily()[0]["Ghi_chu"]
+    assert note.count(reason) == 1 and "50 → 0 kWh" in note
+    assert "16/12/2026 14:30" in note
+    assert (await _history(hass, kind="days"))["ngay"][-1]["ghi_chu"] == note
+
+    for _ in range(2):
+        await hass.services.async_call(
+            DOMAIN, "set_period_energy", {"energy": 25, "note": "Khớp hóa đơn"},
+            target={"entity_id": "sensor.nha_period_cost"}, blocking=True,
+        )
+    note = daily()[0]["Ghi_chu"]
+    assert note.count("Hiệu chỉnh tổng kỳ") == 1 and "Khớp hóa đơn" in note
+    assert reason in note
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert daily()[0]["Ghi_chu"] == note
+    await _midnight(hass, freezer, "2026-12-17 00:00:02+07:00")
+    assert daily()[0]["Ghi_chu"] == note.removeprefix("Đang đếm (hôm nay) | ")
+    assert (await _history(hass, kind="days"))["ngay"][-1]["ghi_chu"] == "Đang đếm (hôm nay)"
+    await _correct(hass, today, 4, note="Sửa lần hai")
+    saved = daily()[0]["Ghi_chu"]
+    assert reason in saved and "Khớp hóa đơn" in saved and "Sửa lần hai" in saved
+    await _correct(hass, "2026-12-14", 3, note="Nhập bù")
+    assert "Nhập bù" in daily()[0]["Ghi_chu"] and daily()[1]["Ghi_chu"] == saved
