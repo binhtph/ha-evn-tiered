@@ -60,6 +60,8 @@ _UNIT_FACTOR = {
     UnitOfEnergy.MEGA_WATT_HOUR: 1000.0,
 }
 _NOISE_KWH = 0.01
+_RESET_RATIO = 0.10
+_LARGE_JUMP_KWH = 1000.0
 
 DAILY_HEADER = [
     "Ngay", "kWh", "Luy_ke_ky_kWh", "Tien_ngay_chua_VAT", "Luy_ke_chua_VAT",
@@ -141,6 +143,8 @@ class EvnTracker:
         self.day_kwh = 0.0
         self.day_note = ""
         self.readings: dict[str, float] = {}
+        # Một mẫu nghi ngờ cho mỗi nguồn, tách khỏi chỉ số đã xác nhận.
+        self._pending_readings: dict[str, float] = {}
         # Lịch sử: ngày đã chốt (iso -> bản ghi) và kỳ đã chốt (theo thứ tự thời gian).
         self.days: dict[str, dict[str, Any]] = {}
         self.periods: list[dict[str, Any]] = []
@@ -160,6 +164,10 @@ class EvnTracker:
             self.day_note = data.get("day_note", "")
         self.readings = {
             eid: float(v) for eid, v in data.get("readings", {}).items() if eid in self.sources
+        }
+        self._pending_readings = {
+            eid: float(v) for eid, v in data.get("pending_readings", {}).items()
+            if eid in self.readings
         }
         self.days = dict(data.get("days", {}))
         self.periods = list(data.get("periods", []))
@@ -320,19 +328,39 @@ class EvnTracker:
         except ValueError:
             return
         value *= _UNIT_FACTOR.get(state.attributes.get(ATTR_UNIT_OF_MEASUREMENT), 1.0)
+        if not math.isfinite(value) or value < 0:
+            return
 
         previous = self.readings.get(entity_id)
-        if previous is None:
+        if previous is None or not math.isfinite(previous) or previous < 0:
+            self._pending_readings.pop(entity_id, None)
             self.readings[entity_id] = value
             return
-        if value == 0 and previous > 0:
-            return  # về 0 thoáng qua (ổ cắm mất kết nối); reset thật sẽ xử lý ở số kế tiếp
+
+        pending = self._pending_readings.pop(entity_id, None)
         delta = value - previous
         if delta < 0:
-            if -delta < _NOISE_KWH:
+            # Giữ mốc cũ khi sensor trả số cũ sau reconnect. Tránh so sánh
+            # trực tiếp với 0.01 vì 4120.83 - 4120.82 có thể lớn hơn 0.01.
+            if value > 0 and -delta <= _NOISE_KWH + 1e-9:
                 return
-            _LOGGER.debug("%s giảm %s -> %s, coi như reset", entity_id, previous, value)
+            # Chỉ nhận reset khi có hai số thấp tăng dần (kể cả 0 → số mới).
+            # Cho phép các bộ đếm nhỏ về gần 0 rồi tăng lại tới 1 kWh.
+            reset_limit = min(previous / 2, max(1.0, previous * _RESET_RATIO))
+            if value > reset_limit:
+                return
+            if pending is None or value <= pending:
+                self._pending_readings[entity_id] = value
+                return
+            _LOGGER.debug("%s xác nhận reset: %s → %s → %s", entity_id, previous, pending, value)
             delta = value
+        elif delta >= _LARGE_JUMP_KWH:
+            # Một số cao bất thường chưa đủ để tính tiền. Nếu mẫu tiếp theo
+            # trở về bình thường, tính từ mốc cũ như chưa từng có mẫu lỗi.
+            if (pending is None or pending - previous < _LARGE_JUMP_KWH
+                    or not 0 < value - pending < _LARGE_JUMP_KWH):
+                self._pending_readings[entity_id] = value
+                return
         self.readings[entity_id] = value
         if delta > 0:
             self.period_kwh += delta
@@ -356,6 +384,7 @@ class EvnTracker:
             "day_kwh": self.day_kwh,
             "day_note": self.day_note,
             "readings": self.readings,
+            "pending_readings": self._pending_readings,
             "days": self.days,
             "periods": self.periods,
             "switches": self.switches,

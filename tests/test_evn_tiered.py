@@ -133,6 +133,64 @@ async def test_counting_and_defaults(hass, tz, freezer: FrozenDateTimeFactory):
     assert _f(hass, "sensor.nha_period_energy") == pytest.approx(102)
 
 
+async def test_meter_reconnect_haos(hass, tz, freezer):
+    """Chuỗi thực ngày 16/12, khi HA khởi động lại và sensor gửi lại số cũ."""
+    freezer.move_to("2026-12-16 14:36:36+07:00")
+    _set(hass, SRC, 4116.95)
+    _set(hass, SRC2, 1000, "Wh")
+    entry = await _create(hass)
+    _set(hass, SRC, 4120.83)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.tracker.day_kwh == pytest.approx(3.88)
+    _set(hass, SRC, "unavailable")
+    _set(hass, SRC, "unknown")
+    await hass.async_block_till_done()
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    tracker = entry.runtime_data.tracker
+    for bad in (4120.82, 4120.8, 4110, 0, 4119, -1, "nan", "inf", "unknown"):
+        _set(hass, SRC, bad)
+        await hass.async_block_till_done()
+        assert tracker.readings[SRC] == 4120.83
+        assert tracker.day_kwh == pytest.approx(3.88)
+    _set(hass, SRC, 4120.84)
+    await hass.async_block_till_done()
+    assert tracker.day_kwh == pytest.approx(3.89)
+    _set(hass, SRC, 4120.85)
+    await hass.async_block_till_done()
+    assert tracker.period_kwh == pytest.approx(3.90)
+    assert tracker.current_tier == 1
+
+
+async def test_meter_pending_samples(hass, tz, freezer):
+    """Mẫu bất thường phải được xác nhận riêng theo nguồn, kể cả qua reload."""
+    freezer.move_to("2026-12-16 14:45:00+07:00")
+    _set(hass, SRC, 4000)
+    _set(hass, SRC2, 10000, "Wh")
+    entry = await _create(hass)
+    _set(hass, SRC, 2)
+    _set(hass, SRC2, 9000000, "Wh")
+    await hass.async_block_till_done()
+    assert entry.runtime_data.tracker.period_kwh == 0
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    tracker = entry.runtime_data.tracker
+    assert tracker.period_kwh == 0  # đọc lại cùng giá trị không phải xác nhận
+    _set(hass, SRC, 4000.01)
+    _set(hass, SRC2, 10030, "Wh")
+    await hass.async_block_till_done()
+    assert tracker.day_kwh == pytest.approx(0.04)
+    _set(hass, SRC, 1.25)
+    _set(hass, SRC2, 1010030, "Wh")
+    await hass.async_block_till_done()
+    assert tracker.day_kwh == pytest.approx(0.04)
+    _set(hass, SRC, 1.26)
+    _set(hass, SRC2, 1010040, "Wh")
+    await hass.async_block_till_done()
+    assert tracker.period_kwh == pytest.approx(0.04 + 1.26 + 1000.01)
+    assert tracker.readings == {SRC: 1.26, SRC2: pytest.approx(1010.04)}
+
+
 async def test_rollover_history_and_reports(hass, tz, freezer: FrozenDateTimeFactory):
     tg_calls = async_mock_service(hass, "telegram_bot", "send_message")
     app_calls = async_mock_service(hass, "notify", "mobile_app_brians_iphone")
@@ -488,6 +546,12 @@ async def test_set_day_energy_spikes(hass, tz, freezer):
     for day, used in enumerate([72.39, 4088.16, 4100.76, 9.04, 7.40, 7.41, 3.79], 10):
         if day > 10:
             await _midnight(hass, freezer, f"2026-12-{day} 00:00:02+07:00")
+        # Mô phỏng lịch sử lỗi đã ghi bởi v1.3.1, trước khi có bộ lọc.
+        if used >= 1000:
+            tracker = entry.runtime_data.tracker
+            tracker.day_kwh = used
+            tracker.period_kwh += used
+            continue
         reading = round(reading + used, 2)
         _set(hass, SRC, reading)
         await hass.async_block_till_done()

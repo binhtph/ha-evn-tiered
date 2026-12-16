@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "evn_tiered"
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 
 # --- nguồn & kỳ
 CONF_SOURCES = "energy_sensors"

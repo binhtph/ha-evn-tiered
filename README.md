@@ -29,6 +29,16 @@ Integration này tính tiền điện theo biểu giá bậc thang EVN từ bấ
 
 Sau khi khởi động lại: **Settings → Devices & services → Add integration → "EVN Tiered Electricity Cost"**. Đặt tên (ví dụ "Điện nhà"), chọn sensor energy và ngày bắt đầu kỳ.
 
+## Khi công tơ gửi số cũ hoặc nhảy số (v1.3.2)
+
+EVN Tiered theo dõi riêng từng sensor sau khi quy đổi về kWh. Khi mất kết nối, khởi động lại hoặc gặp giá trị âm, vô hạn hay không phải số, integration giữ chỉ số hợp lệ gần nhất.
+
+- **Lùi nhẹ hoặc trả lại số cũ.** Với chuỗi `4120.83 → unavailable → 4120.82 → 4120.84`, chỉ cộng 0,01 kWh. Số lùi không hạ mốc đã ghi. Các mức giảm đến 0,01 kWh về một giá trị dương được bỏ qua.
+- **Đặt lại công tơ.** Cần hai chỉ số thấp liên tiếp, chỉ số sau lớn hơn chỉ số trước. Ví dụ `4120 → 0 → 0.02` chỉ cộng 0,02 kWh. Với công tơ từ 10 kWh trở lên, cả hai số phải ở mức tối đa 10% mốc cũ. Với mốc nhỏ hơn, giới hạn là 1 kWh và tối đa một nửa mốc cũ. Số lùi bên ngoài khoảng này bị bỏ qua cho đến khi công tơ trở về mốc cũ hoặc có tín hiệu reset hợp lệ.
+- **Tăng từ 1.000 kWh trong một lần đọc.** Chờ thêm một số cao hơn với mức tăng dưới 1.000 kWh để xác nhận. Nếu chỉ có một mẫu lỗi rồi số đo về bình thường, phần tăng được tính từ mốc hợp lệ trước đó. Các mức tăng nhỏ hơn 1.000 kWh từ mốc đã xác nhận vẫn được cộng bình thường.
+
+Mẫu đang chờ được lưu qua lần tải lại integration. Đọc lại cùng một giá trị không xác nhận thay đổi. Phần điện chờ xác nhận được ghi vào ngày nhận mẫu xác nhận. Nếu thay công tơ bằng thiết bị có chỉ số ban đầu cao, hãy kiểm tra mốc đo và số liệu kỳ. Bộ lọc không sửa hồi tố các ngày cũ. Dùng [hiệu chỉnh theo ngày](#set_day_energy) nếu cần.
+
 ## Cấu hình (nút Configure)
 
 | Mục | Nội dung |
